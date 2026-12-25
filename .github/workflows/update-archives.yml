@@ -1,0 +1,47 @@
+name: アーカイブURLの自動更新
+
+on:
+  schedule:
+    # 日本時間 10:17〜翌0:17 の毎時17分に実行（UTC で指定）
+    # GitHub の定期実行は遅れたり飛ばされたりするので、回数を多めにしておく
+    - cron: '17 1-15 * * *'
+  workflow_dispatch: # Actions 画面から手動でも実行できる
+    inputs:
+      mode:
+        description: 'update = 差し替える / check = 全回の録画を探して表示するだけ'
+        type: choice
+        options: [update, check]
+        default: update
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-archives
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 前月より古いカレンダーならリンクを消す
+        if: inputs.mode != 'check'
+        run: node scripts/expire-links.mjs
+      - name: 終わった回をアーカイブURLに差し替え
+        env:
+          VIMEO_TOKEN: ${{ secrets.VIMEO_TOKEN }}
+        run: node scripts/update-archives.mjs ${{ inputs.mode == 'check' && '--check' || '' }}
+      - name: 変更があれば反映
+        # 一部の回で失敗しても、差し替えできた分は反映する
+        if: always() && inputs.mode != 'check'
+        run: |
+          if git diff --quiet; then echo "変更なし"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898283+github-actions[bot]@users.noreply.github.com"
+          git commit -am "アーカイブURLを自動更新"
+          git pull --rebase
+          git push

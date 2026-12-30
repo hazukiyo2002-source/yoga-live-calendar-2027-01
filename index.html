@@ -126,6 +126,19 @@ footer{color:var(--muted);font-size:12px}
 @media (max-width:420px){
   .ev .name{font-size:9.5px}
 }
+/* ページ内プレーヤー（Vimeoアプリに切り替わるのを防ぐ） */
+.pl[hidden]{display:none}
+.pl{position:fixed;inset:0;z-index:50;background:rgba(20,24,22,.94);display:grid;grid-template-rows:auto 1fr;padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left))}
+.plbar{display:flex;align-items:center;gap:12px;color:#fff;max-width:1100px;width:100%;margin:0 auto}
+.plbar b{flex:1;min-width:0;font-size:15px;line-height:1.4}
+.plbar button,.plhelp button{font:inherit;font-weight:700;font-size:14px;min-height:44px;padding:0 18px;border-radius:999px;border:1px solid #fff;background:transparent;color:#fff;cursor:pointer;white-space:nowrap}
+.plbar .close{background:#fff;color:#2a302c}
+.plbody{align-self:center;width:100%;max-width:min(1100px,calc((100dvh - 190px)*16/9));margin:0 auto;display:grid;gap:12px}
+.plframe{aspect-ratio:16/9;background:#000;border-radius:8px;overflow:hidden}
+.plframe iframe{width:100%;height:100%;border:0;display:block}
+.plhelp{display:flex;align-items:center;gap:12px;color:#d9dfda;font-size:13px}
+.plhelp span{flex:1}
+@media (max-height:480px){.plhelp{display:none}.plbody{max-width:calc((100dvh - 84px)*16/9)}}
 </style>
 </head>
 <body>
@@ -147,8 +160,8 @@ footer{color:var(--muted);font-size:12px}
   <header>
     <div class="eyebrow">YOGA LIVE · 2027年1月</div>
     <h1>1月のヨガライブ予定</h1>
-    <p class="sub">予定をタップすると配信ページが開きます。終わった回はアーカイブで見られます。</p>
-    <p class="sub">※すべて1時間のライブのみ（60分）です。</p>
+    <p class="sub">予定をタップすると動画が開きます。終わった回はアーカイブで見られます。</p>
+    <p class="sub">※（６０）と書かれた回は60分、ほかの回は30分です。</p>
     <div class="legend">
       <span><i class="dot morning"></i>朝（9〜10時）</span>
       <span><i class="dot day"></i>昼（14時）</span>
@@ -175,6 +188,14 @@ footer{color:var(--muted);font-size:12px}
   </section>
 
   <footer>YouTube Studio・Vimeo の予約情報とアーカイブ（12/26 時点）をもとに作成。</footer>
+</div>
+
+<div class="pl" id="pl" role="dialog" aria-modal="true" aria-labelledby="plTitle" hidden>
+  <div class="plbar"><b id="plTitle"></b><button type="button" class="close" id="plClose">閉じる</button></div>
+  <div class="plbody">
+    <div class="plframe" id="plFrame"></div>
+    <div class="plhelp"><span>時間になったら再生ボタンを押してください。映らないときは「読み直す」を押してください。</span><button type="button" id="plReload">読み直す</button></div>
+  </div>
 </div>
 
 <script>
@@ -226,7 +247,7 @@ const first=new Date(2027,0,1).getDay(), days=31;
 const now=new Date();
 // 時刻はすべて日本時間で判定する（見る人の端末のタイムゾーン設定に左右されない）
 const jst=(d,h,m)=>new Date(Date.UTC(2027,0,d,h-9,m));
-const LIVE_MIN=60; // ライブは60分。終了したらアーカイブ表示に切り替える
+const LIVE_MIN=60; // ライブは30分または60分。開始から60分たったらアーカイブ表示に切り替える
 const endAt=e=>{const [h,m]=e.time.split(':').map(Number);return jst(e.d,h,m+LIVE_MIN)};
 const isPast=e=>endAt(e)<now;
 const nowJ=new Date(now.getTime()+9*3600e3);
@@ -236,6 +257,28 @@ const offTag='<span class="off">休講</span>';
 // リンクを消した古い月（scripts/expire-links.mjs）では、案内文を切り替える
 if(!events.some(e=>e.url))document.querySelector('.sub').textContent='この月の配信とアーカイブの公開は終了しました。';
 const NY_MOCHI='<svg class="nymochi" viewBox="0 0 64 56" aria-hidden="true"><path d="M8 44H56L50 55H14Z" fill="#d9b26a"/><path d="M6 40H58V45H6Z" fill="#b5524a"/><ellipse cx="32" cy="33" rx="22" ry="9" fill="#fffdf8" stroke="#d8cfc0"/><ellipse cx="32" cy="21" rx="15" ry="7.500" fill="#fffdf8" stroke="#d8cfc0"/><circle cx="32" cy="10" r="7" fill="#ee9440"/><path d="M32 4Q38 -1 43 3Q38 7 32 4Z" fill="#4f8a5b"/></svg>'; // 元日のマスに入れる鏡餅
+// Vimeo の回はページ内で再生する。vimeo.com のリンクを直接開くと、スマホで Vimeo アプリに切り替わり
+// 「コンテンツを表示できません」と出ることがあるため。YouTube の回は従来どおりリンクで開く。
+const embedUrl=u=>{let m;
+  if(!u)return null;
+  if(m=u.match(/^https:\/\/vimeo\.com\/event\/\d+\/embed\/\w+/))return m[0];
+  if(m=u.match(/^https:\/\/vimeo\.com\/(\d+)(?:\/(\w+))?/))return 'https://player.vimeo.com/video/'+m[1]+(m[2]?'?h='+m[2]:'');
+  return null};
+const pl=document.getElementById('pl'),plFrame=document.getElementById('plFrame');
+let plUrl='',plBack=null,reloadLater=false;
+const plLoad=()=>{const f=document.createElement('iframe');f.src=plUrl;f.title=document.getElementById('plTitle').textContent;
+  f.allow='autoplay; fullscreen; picture-in-picture; encrypted-media';f.allowFullscreen=true;f.referrerPolicy='strict-origin-when-cross-origin';plFrame.replaceChildren(f)};
+const plShut=()=>{if(pl.hidden)return;pl.hidden=true;plFrame.replaceChildren();document.body.style.overflow='';
+  if(reloadLater)location.reload();else if(plBack)plBack.focus()};
+const plOpen=(e,a)=>{plUrl=embedUrl(e.url);plBack=a;
+  document.getElementById('plTitle').textContent=`1/${e.d} ${e.time} ${e.name}${e.by?' '+e.by:''}`;
+  pl.hidden=false;document.body.style.overflow='hidden';plLoad();document.getElementById('plClose').focus();
+  history.pushState({pl:1},'')};
+const bindPlayer=(a,e)=>{if(a&&embedUrl(e.url))a.addEventListener('click',v=>{if(v.metaKey||v.ctrlKey)return;v.preventDefault();plOpen(e,a)})};
+document.getElementById('plClose').onclick=()=>history.back();
+document.getElementById('plReload').onclick=plLoad;
+addEventListener('popstate',plShut);
+addEventListener('keydown',v=>{if(v.key==='Escape'&&!pl.hidden)history.back()});
 const grid=document.getElementById('grid');
 const total=Math.ceil((first+days)/7)*7;
 for(let i=0;i<total;i++){
@@ -251,6 +294,7 @@ for(let i=0;i<total;i++){
     if(e.url){ev.href=e.url; ev.target='_blank'; ev.rel='noopener'}
     ev.className='ev '+slot(e.time)+(e.flag?' flag':'')+(past?' past':'');
     ev.innerHTML=`<span class="row"><span class="t">${e.time}</span>${pfLabel(e.pf)}${past?arcTag:''}</span><span class="name${e.nw?' nw':''}">${e.name}${e.by?'<br>'+e.by:''}</span>${e.off?offTag:''}`;
+    bindPlayer(ev,e);
     c.appendChild(ev);
   });
   grid.appendChild(c);
@@ -263,7 +307,8 @@ events.forEach(e=>{
   el.className='item '+slot(e.time);
   const where=e.pf==='vm'?'Vimeo':'YouTube';
   el.innerHTML=`<div class="date"><b>1/${e.d}</b><small>${w}${holidays[e.d]?'・祝':''}</small><span class="tm">${e.time}</span></div>
-  <div class="info"><span class="tags">${pfLabel(e.pf)}${past?arcTag:''}</span><strong>${e.name}${e.off?' '+offTag:''}${e.by?'<br>'+e.by:''}</strong>${e.desc?`<p>${e.desc}</p>`:''}${e.off?'':!e.url?'<p>公開は終了しました</p>':`<a class="watch" href="${e.url}" target="_blank" rel="noopener">${past?where+'でアーカイブを見る':where+'で見る'} →</a>`}${e.flag?`<span class="chip">要確認：${e.flag}</span>`:''}</div>`;
+  <div class="info"><span class="tags">${pfLabel(e.pf)}${past?arcTag:''}</span><strong>${e.name}${e.off?' '+offTag:''}${e.by?'<br>'+e.by:''}</strong>${e.desc?`<p>${e.desc}</p>`:''}${e.off?'':!e.url?'<p>公開は終了しました</p>':`<a class="watch" href="${e.url}" target="_blank" rel="noopener">${past?(e.pf==='vm'?'アーカイブを見る':where+'でアーカイブを見る'):(e.pf==='vm'?'ここで見る':where+'で見る')} →</a>`}${e.flag?`<span class="chip">要確認：${e.flag}</span>`:''}</div>`;
+  bindPlayer(el.querySelector('.watch'),e);
   list.appendChild(el);
 });
 // 講師名を並べた回は、マスに1行で収まるまで文字を小さくする（スマホ幅では通常どおり折り返す）
@@ -274,7 +319,7 @@ const fitNames=()=>{document.querySelectorAll('.ev .name.nw').forEach(n=>{n.styl
 fitNames();addEventListener('resize',fitNames);document.fonts&&document.fonts.ready.then(fitNames);
 // 開いたままでも、次の回が終わったら自動で再読み込みしてアーカイブ表示に切り替える
 (()=>{const next=events.filter(e=>!e.off).map(endAt).filter(t=>t>now).sort((a,b)=>a-b)[0];
-  if(next){const ms=next-now+5000;if(ms<864e5)setTimeout(()=>location.reload(),ms)}})();
+  if(next){const ms=next-now+5000;if(ms<864e5)setTimeout(()=>{if(pl.hidden)location.reload();else reloadLater=true},ms)}})();
 </script>
 </body>
 </html>
